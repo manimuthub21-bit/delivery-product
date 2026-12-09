@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Delivery Route Optimizer</title>
+
+  <!-- Leaflet CSS (OpenStreetMap interactive map) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+
+  <!-- Application Stylesheet -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Left Sidebar: Controls, Results, and Algorithm Comparison -->
+    <aside class="sidebar">
+      <header class="sidebar-header">
+        <div class="brand">
+          <span class="brand-badge" aria-hidden="true">D</span>
+          <div>
+            <h1>Delivery Route Optimizer</h1>
+            <p class="subtitle">Fastest Road Routes, Landmarks &amp; TSP Comparison</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Friendly Status / Error Alert Banner -->
+      <div id="alert-box" class="alert hidden" role="alert"></div>
+
+      <!-- Manual Address & Landmark Search Card -->
+      <section class="card">
+        <h2 class="card-title">1. Search Godown, Address or Landmark</h2>
+        <p class="muted-text mb-8">
+          Type any city, street, godown, or <code>lat, lng</code> — the map will immediately point to it.
+        </p>
+
+        <div class="search-row">
+          <input
+            type="text"
+            id="address-input"
+            placeholder="e.g. Coimbatore, Whitefield, or 12.9716, 77.5946"
+            autocomplete="off"
+          />
+          <button id="search-address-btn" class="btn btn-primary" type="button">
+            Find
+          </button>
+        </div>
+
+        <!-- Search Results / Autocomplete Suggestions -->
+        <ul id="search-results" class="search-results hidden"></ul>
+      </section>
+
+      <!-- Controls Card -->
+      <section class="card">
+        <h2 class="card-title">2. Route Settings &amp; Controls</h2>
+
+        <div class="status-pills">
+          <span id="depot-status" class="pill pill-muted">Depot: Not set</span>
+          <span id="stops-status" class="pill pill-muted">Stops: 0</span>
+        </div>
+
+        <div class="form-group">
+          <label for="goal-select">Optimization Goal</label>
+          <select id="goal-select">
+            <option value="fastest_time" selected>
+              Fastest Delivery (Real Road Time + Landmarks)
+            </option>
+            <option value="shortest_distance">
+              Shortest Distance (Straight-Line Haversine)
+            </option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="algorithm-select">Optimization Algorithm</label>
+          <select id="algorithm-select">
+            <option value="nearest_neighbor">Nearest Neighbor (Greedy)</option>
+            <option value="two_opt" selected>Nearest Neighbor + 2-opt Improvement</option>
+            <option value="genetic_algorithm">Genetic Algorithm (Population-based)</option>
+          </select>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="osrm-toggle" checked />
+          <span>Fetch real road routes &amp; turn-by-turn street names (OSRM)</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="auto-connect-toggle" checked />
+          <span>Auto-connect shortest route as godowns are added</span>
+        </label>
+
+        <div class="btn-grid">
+          <button id="optimize-btn" class="btn btn-primary" type="button">
+            Optimize Route
+          </button>
+          <button id="sample-btn" class="btn btn-secondary" type="button">
+            Load Sample Data
+          </button>
+          <button id="clear-btn" class="btn btn-outline" type="button">
+            Clear All
+          </button>
+          <button id="export-btn" class="btn btn-success" type="button" disabled>
+            Export CSV
+          </button>
+        </div>
+      </section>
+
+      <!-- Results Panel (shown after optimization) -->
+      <section id="results-section" class="card hidden">
+        <div class="card-header-row">
+          <h2 class="card-title">3. Optimization Results</h2>
+          <span id="route-mode-badge" class="pill pill-info">Straight Lines</span>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <span class="metric-label">Total Distance</span>
+            <strong id="metric-distance" class="metric-value">-- km</strong>
+          </div>
+          <div class="metric-box">
+            <span id="metric-time-label" class="metric-label">Est. Time (40 km/h)</span>
+            <strong id="metric-time" class="metric-value">-- min</strong>
+          </div>
+          <div class="metric-box">
+            <span id="metric-savings-label" class="metric-label">Saved vs Click Order</span>
+            <strong id="metric-savings" class="metric-value highlight-green">-- %</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Algo Exec. Time</span>
+            <strong id="metric-exec" class="metric-value">-- ms</strong>
+          </div>
+        </div>
+
+        <div class="order-block">
+          <h3>Visiting Order</h3>
+          <div id="visiting-order" class="order-chips"></div>
+        </div>
+
+        <div class="directions-block">
+          <h3>Godown Delivery Dispatch Plan (Short Routes)</h3>
+          <ul id="route-legs-list" class="legs-list"></ul>
+        </div>
+      </section>
+
+      <!-- Algorithm Comparison Chart & Table (shown after optimization) -->
+      <section id="comparison-section" class="card hidden">
+        <h2 class="card-title">4. Algorithm Comparison</h2>
+
+        <div class="chart-wrapper">
+          <canvas id="comparison-chart"></canvas>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Algorithm</th>
+                <th>Distance</th>
+                <th>Time</th>
+                <th>Saved</th>
+                <th>Runtime</th>
+              </tr>
+            </thead>
+            <tbody id="comparison-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Added Stops List -->
+      <section class="card">
+        <h2 class="card-title">Marked Godowns &amp; Delivery Stops</h2>
+        <p id="stops-empty-hint" class="muted-text">
+          Search a place above or click the map to set your <strong>Main Godown (Depot)</strong> first, then add delivery stops.
+        </p>
+        <ul id="stops-list" class="stops-list"></ul>
+      </section>
+    </aside>
+
+    <!-- Right Main Area: Full-Height Interactive Map -->
+    <main class="map-container">
+      <div id="map-instruction" class="map-banner">
+        Step 1: Search an address or click the map to set the <strong>Depot</strong>
+      </div>
+
+      <div id="map"></div>
+
+      <!-- Map Legend -->
+      <div class="map-legend">
+        <div class="legend-item">
+          <span class="legend-dot depot-dot"></span> Depot (Start / End)
+        </div>
+        <div class="legend-item">
+          <span class="legend-dot stop-dot"></span> Delivery Stop
+        </div>
+        <div class="legend-item">
+          <span class="legend-line optimized-line"></span> Fastest / Optimized Route
+        </div>
+        <div class="legend-item">
+          <span class="legend-line unoptimized-line"></span> Unoptimized (Click Order)
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+
+  <!-- Chart.js for Algorithm Comparison Bar Chart -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- Application Script -->
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
